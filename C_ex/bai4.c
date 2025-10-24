@@ -5,133 +5,115 @@
 #include <signal.h>
 #include <stdatomic.h>
 
-/* Shared flag for adjusting delay: 1 = decrease, 0 = increase, -1 = no change */
-volatile sig_atomic_t flag = -1;
-
+volatile int status = -1;
 struct Data
 {
-    char* arr[10];
-    int arrSize;
-    double delay; /* use double for better precision */
+    char* arr[4];
+    long long delay;
 };
 
-/* Read a single choice from stdin and set the flag accordingly. Return NULL on exit. */
-void* choice(void* data)
+void* button_read(void* arg)
 {
-    int c;
-    printf("Enter '+' to speed up, '-' to slow down, or 'q' to quit:\n");
+    int *p = (int*)arg;
+    char c;
+    printf("Nhan + de tang thoi gian , Nhan - de giam thoi gian, Nhan q de ket thuc chuong trinh\n");
     c = getchar();
-    /* consume remaining input until newline */
-    while (c != '\n' && c != EOF) {
-        int tmp = getchar();
-        if (tmp == EOF) break;
-        if (tmp == '\n') break;
-    }
-
-    if (c == '+') {
-        flag = 1;
-    } else if (c == '-') {
-        flag = 0;
-    } else if (c == 'q') {
-        /* signal termination to main via flag = -2 */
-        flag = -2;
-    } else {
-        printf("Invalid Choice.\n");
-    }
-
-    return NULL;
-}
-
-/* Continuously adjust the delay value based on the global flag. */
-void* delay_thread(void* data)
-{
-    double *p = (double*)(data);
-    while (1) {
-        if (flag == 0) {
-            *p += 0.05;
-        } else if (flag == 1) {
-            *p -= 0.05;
-        } else if (flag == -2) {
-            /* termination requested */
+    while( getchar() != '\n' );
+    switch(c)
+    {
+    case '+':
+        {
+            *p = 1;
+            printf("Tang thoi gian\n");
             break;
         }
-
-        if (*p < 0.01) *p = 0.01; /* lower bound */
-        if (*p > 5.0) *p = 5.0;   /* upper bound to avoid too long sleeps */
-
-        usleep((unsigned int)(100000)); /* check ~10 times/sec */
+    case '-':
+        {
+            *p = 0;
+            printf("Giam thoi gian\n");
+            break;
+        }
+    case 'q':
+        {
+            *p = -2;
+            printf("Dung chuong trinh\n");
+            break;
+        }
+    default:
+        {
+            *p = -1;
+            printf("Giu nguyen thoi gian\n");
+            break;
+        }
     }
-    return NULL;
+    pthread_exit(NULL);
 }
 
-void* LED(void *arg)
+void* get_delay(void *arg)
 {
-    struct Data *q = (struct Data*)(arg);
-    for (int i = 0; i < q->arrSize; i++) {
-        /* use usleep for sub-second delays */
-        usleep((unsigned int)(q->delay * 1000000));
-        printf("%s\n", q->arr[i]);
+    long long *p = (long long*)arg;
+    switch(status)
+    {
+        case 1:
+            {
+                *p += 50000;
+                break;
+            }
+        case 0:
+            {
+                *p -= 50000;
+                break;
+            }
+        default:
+            {
+                break;
+            }
+
     }
-    return NULL;
+
+    if (*p <= 100000) *p = 100000;
+    if (*p >= 5000000) *p = 5000000;
+}
+
+void* led_on(void *arg)
+{
+    struct Data *p = (struct Data*)arg;
+    printf("%lld\n",p->delay);
+    for(int i = 0; i < 4; i++)
+    {
+        usleep(p->delay);
+        printf("%s\n", p->arr[i]);
+    }
+
+
 }
 
 int main(void)
 {
-    char arr[10][30]   = {"*",
-                          "* *",
-                          "* * *",
-                          "* * * * *",
-                          "* * * * * *",
-                          "* * * * * * *",
-                          "* * * * * * * *",
-                          "* * * * * * * * *",
-                          "* * * * * * * * * *",
-                          "* * * * * * * * * * *"};
-    struct Data D1;
-    for (int i = 0 ; i < 10; i++ ) {
-        D1.arr[i] = arr[i];
-    }
-    D1.arrSize = 10;
-    D1.delay = 0.5;
+    struct Data d1 = { {"*", "* *", "* * *", "* * * *"}, 500000 };
+    pthread_t button_thr, delay_thr, led_thr;
+    int thr_id_1, thr_id_2, thr_id_3;
 
-    pthread_t p_LED, p_delay, p_choice;
-    int ret;
+    while(1)
+    {
+        
+        thr_id_1 = pthread_create( &button_thr, NULL, button_read, (void*)&status );
 
-    /* create the delay thread once */
-    ret = pthread_create(&p_delay, NULL, delay_thread, (void*)&D1.delay);
-    if (ret != 0) {
-        perror("pthread_create delay_thread");
-        return 1;
-    }
+        thr_id_2 = pthread_create( &delay_thr , NULL, get_delay, &d1.delay);
 
-    while (1) {
-        /* start LED thread */
-        ret = pthread_create(&p_LED, NULL, LED, (void*)&D1);
-        if (ret != 0) {
-            perror("pthread_create LED");
+        thr_id_3 = pthread_create( &led_thr, NULL, led_on, &d1 );
+
+        pthread_join( delay_thr, NULL);
+        pthread_join( button_thr, NULL );
+        pthread_join( led_thr, NULL );
+
+        if ( status == -2 )
             break;
-        }
-
-        /* start choice thread to get one user input */
-        ret = pthread_create(&p_choice, NULL, choice, NULL );
-        if (ret != 0) {
-            perror("pthread_create choice");
-            pthread_join(p_LED, NULL);
-            break;
-        }
-
-        pthread_join(p_LED, NULL);
-        pthread_join(p_choice, NULL);
-
-        if (flag == -2) {
-            /* user requested quit */
-            break;
-        }
     }
-
-    /* request delay thread to exit and join it */
-    flag = -2;
-    pthread_join(p_delay, NULL);
-
     return 0;
 }
+
+
+
+
+
