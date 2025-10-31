@@ -132,10 +132,10 @@ void* led_action(void *arg)
 				    break;
 			    }
 		    }
-			printf("\r");
-			for(int i=0; i<4; i++) printf("%c", led_arr[i]);
-			fflush(stdout); // Ep in ngay tu buffer
-			usleep(led_delay * 1000);	
+		printf("\r");
+		for(int i=0; i<4; i++) printf("%c", led_arr[i]);
+		fflush(stdout); // Ep in ngay tu buffer
+		usleep(led_delay * 1000);	
 
 	}
 	pthread_exit(NULL);
